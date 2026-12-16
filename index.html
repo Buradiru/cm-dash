@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ClipMaster</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#16181d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+html,body{margin:0;background:#f4f5f7;color:#16181d;font:16px/1.65 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+#cmx{min-height:100vh;display:grid;place-items:center;padding:24px 16px;box-sizing:border-box}
+.cmx-card{width:100%;max-width:460px;box-sizing:border-box;background:#fff;border:1px solid #e1e4e9;border-radius:18px;padding:22px 22px 18px}
+.cmx-card h1{font-size:20px;line-height:1.3;margin:0 0 10px}
+.cmx-card p,.cmx-card ol{margin:8px 0;color:#3f444d;font-size:15px}
+.cmx-card ol{padding-left:22px}
+.cmx-bad{color:#b3261e!important;font-weight:700}
+.cmx-c{text-align:center}
+.cmx-spin{width:22px;height:22px;border:3px solid #d5d8de;border-top-color:#16181d;border-radius:50%;animation:cmxs .8s linear infinite;margin:4px auto 12px}
+@keyframes cmxs{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.cmx-spin{animation:none}}
+@media (prefers-color-scheme:dark){html,body{background:#111317;color:#eef0f3}.cmx-card{background:#1b1e24;border-color:#2c3038}.cmx-card p,.cmx-card ol{color:#c4c8cf}.cmx-spin{border-color:#3a3f48;border-top-color:#eef0f3}}
+</style>
+</head>
+<body>
+<div id="cmx"><div class="cmx-card cmx-c"><div class="cmx-spin"></div><div>ClipMaster を開いています…</div></div></div>
+<script>
+/* ClipMaster の「外の画面」の入り口（読み込み係）。
+   ・このページには、ClipMaster の画面もデータも入っていません。合言葉（端末ごと）とGoogle Apps Script の入口のURLは、この端末の中だけに置きます。
+   ・画面（ダッシュボードと同じ物）は、合言葉つきで Google Apps Script から受け取り、この端末に控えます。次からは控えをすぐ出し、裏で新しい版を確かめます。
+   ・つなぐときは、いつものダッシュボードの「設定 → 外の画面」から、10分だけ使える印のついたリンクでここを開きます（印は合言葉に取りかえ、URLから消します）。 */
+(function () {
+  'use strict';
+  var KT = 'cmx_tok', KA = 'cmx_api';
+  function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} return null; }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function okApi(u) { return /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/.test(String(u || '')); }
+  function rpc(api, body) {
+    return fetch(api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+      .then(function (t) { try { return JSON.parse(t); } catch (e) { throw new Error(/<html/i.test(t) ? '入口の返事が読めません' : '返事を読めませんでした'); } });
+  }
+  var dbp = null;
+  function db() {
+    if (dbp) return dbp;
+    dbp = new Promise(function (ok) {
+      try { var q = indexedDB.open('cmx', 1); q.onupgradeneeded = function () { try { q.result.createObjectStore('kv'); } catch (e) {} }; q.onsuccess = function () { ok(q.result); }; q.onerror = function () { ok(null); }; setTimeout(function () { ok(null); }, 3000); }
+      catch (e) { ok(null); }
+    });
+    return dbp;
+  }
+  function kget(k) { return db().then(function (d) { return new Promise(function (ok) { if (!d) { ok(null); return; } try { var r = d.transaction('kv', 'readonly').objectStore('kv').get(k); r.onsuccess = function () { ok(r.result || null); }; r.onerror = function () { ok(null); }; } catch (e) { ok(null); } }); }); }
+  function kset(k, v) { return db().then(function (d) { return new Promise(function (ok) { if (!d) { ok(false); return; } try { var t = d.transaction('kv', 'readwrite'); if (v == null) t.objectStore('kv').delete(k); else t.objectStore('kv').put(v, k); t.oncomplete = function () { ok(true); }; t.onerror = function () { ok(false); }; } catch (e) { ok(false); } }); }); }
+  function card(h, c) { document.getElementById('cmx').innerHTML = '<div class="cmx-card' + (c ? ' cmx-c' : '') + '">' + h + '</div>'; }
+  function wait(msg) { card('<div class="cmx-spin"></div><div>' + esc(msg) + '</div>', true); }
+  function devName() {
+    var u = navigator.userAgent || '', d = new Date();
+    var os = /Android/.test(u) ? 'Android' : (/iPhone|iPad/.test(u) ? 'iPhone・iPad' : (/Windows/.test(u) ? 'Windows' : (/Mac OS/.test(u) ? 'Mac' : 'この端末')));
+    var br = /Edg\//.test(u) ? 'Edge' : (/Chrome\//.test(u) ? 'Chrome' : (/Safari\//.test(u) ? 'Safari' : ''));
+    return (os + (br ? ' ' + br : '') + '（' + (d.getMonth() + 1) + '/' + d.getDate() + 'につないだ）').slice(0, 30);
+  }
+  function setup(msg) {
+    card('<h1>ClipMaster（外の画面）</h1>' + (msg ? '<p class="cmx-bad">' + esc(msg) + '</p>' : '') +
+      '<p>この端末は、まだダッシュボードとつながっていません。</p>' +
+      '<ol><li>いつものダッシュボードを開く</li><li>「設定」の「外の画面（速く開く版）」で「この端末で使う」を押す</li><li>出てきた「外の画面を開く」を押す</li></ol>' +
+      '<p>開いたら、ブラウザのメニューの「ホーム画面に追加」で、アプリのように開けます。</p>');
+  }
+  /* 画面（ダッシュボードと同じ物）に入れる「つなぎ係」。Google Apps Script の google.script.run・history・url の代わりをする */
+  function shim() {
+    var C = window.__CMX || {};
+    var post = function (body) {
+      return fetch(C.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+        .then(function (t) { try { return JSON.parse(t); } catch (e) { throw new Error('返事を読めませんでした'); } });
+    };
+    var shown = false;
+    var lost = function (msg) {
+      if (shown) return; shown = true;
+      try {
+        var b = document.createElement('div');
+        b.setAttribute('role', 'alert');
+        b.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:2147483000;background:#b3261e;color:#fff;border-radius:14px;padding:12px 14px;font:700 14px/1.5 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.3)';
+        b.textContent = String(msg || 'この端末の合言葉が使えません。');
+        var a = document.createElement('button');
+        a.type = 'button'; a.textContent = 'つなぎ直す';
+        a.style.cssText = 'display:block;margin-top:8px;min-height:40px;padding:0 14px;border-radius:10px;border:2px solid #fff;background:transparent;color:#fff;font:inherit';
+        a.onclick = function () { try { localStorage.removeItem('cmx_tok'); } catch (e) {} location.href = location.pathname; };
+        b.appendChild(a);
+        (document.body || document.documentElement).appendChild(b);
+      } catch (e) {}
+    };
+    var mk = function (ok, ng) {
+      var base = {
+        withSuccessHandler: function (f) { return mk(f, ng); },
+        withFailureHandler: function (f) { return mk(ok, f); },
+        withUserObject: function () { return mk(ok, ng); }
+      };
+      return new Proxy(base, {
+        get: function (t, p) {
+          if (Object.prototype.hasOwnProperty.call(t, p)) return t[p];
+          if (typeof p !== 'string' || !/^api[A-Za-z0-9_]+$/.test(p)) return undefined;
+          return function () {
+            var args = [].slice.call(arguments);
+            var fail = function (m) { if (ng) { try { ng(new Error(m)); } catch (e) {} } };
+            if (p === 'apiGetAppUrl') { setTimeout(function () { if (ok) ok({ ok: true, url: location.origin + location.pathname }); }, 0); return; }
+            post({ k: C.tok, f: p, a: args }).then(function (r) {
+              if (r && r.ok) { if (ok) ok(r.r); return; }
+              if (r && r.auth === false) lost(r.message);
+              fail((r && r.message) || 'サーバーで止まりました');
+            }, function (e) { fail('通信できませんでした（' + ((e && e.message) || e) + '）'); });
+          };
+        }
+      });
+    };
+    var prm = function () {
+      var o = {}, a = {};
+      try { new URLSearchParams(location.search).forEach(function (v, k) { if (!(k in o)) o[k] = v; (a[k] = a[k] || []).push(v); }); } catch (e) {}
+      return { parameter: o, parameters: a, hash: String(location.hash || '').replace(/^#/, '') };
+    };
+    var url = function (q, h) {
+      var s = '';
+      if (q && typeof q === 'object') { var sp = new URLSearchParams(); Object.keys(q).forEach(function (k) { var v = q[k]; (Array.isArray(v) ? v : [v]).forEach(function (x) { if (x != null) sp.append(k, String(x)); }); }); s = sp.toString(); s = s ? '?' + s : ''; }
+      else s = location.search;
+      return location.pathname + s + (h ? '#' + h : '');
+    };
+    window.google = {
+      script: {
+        run: mk(null, null),
+        history: {
+          push: function (st, q, h) { try { history.pushState(st == null ? null : st, '', url(q, h)); } catch (e) {} },
+          replace: function (st, q, h) { try { history.replaceState(st == null ? null : st, '', url(q, h)); } catch (e) {} },
+          setChangeHandler: function (fn) { window.addEventListener('popstate', function (e) { try { fn({ state: e.state, location: prm() }); } catch (er) {} }); }
+        },
+        url: { getLocation: function (cb) { setTimeout(function () { try { cb(prm()); } catch (e) {} }, 0); } },
+        host: { close: function () {}, setHeight: function () {}, setWidth: function () {}, editor: { focus: function () {} } }
+      }
+    };
+    /* つなぐリンクを、開いているこの画面で開いたとき（ホーム画面のアプリで開いたときなど）は、読み込み直してつなぐ */
+    window.addEventListener('hashchange', function () { if (/(^|[#&])pair=/.test(location.hash)) location.reload(); });
+    /* 控えの画面で開いたときは、少しあとで新しい版を確かめる（あれば次に開いたときから新しい版。すぐ使うなら「開き直す」） */
+    if (C.check) setTimeout(function () {
+      post({ k: C.tok, op: 'ui', v: C.ver || '' }).then(function (r) {
+        if (r && r.auth === false) { lost(r.message); return; }
+        if (!r || !r.ok || r.same || !r.html) return;
+        try {
+          var q = indexedDB.open('cmx', 1);
+          q.onupgradeneeded = function () { try { q.result.createObjectStore('kv'); } catch (e) {} };
+          q.onsuccess = function () {
+            try {
+              var t = q.result.transaction('kv', 'readwrite'); t.objectStore('kv').put({ ver: r.ver, html: r.html, at: Date.now() }, 'ui');
+              t.oncomplete = function () { try { if (typeof toastAct === 'function') toastAct('画面の新しい版が届きました', '開き直す', 'location.reload()'); } catch (e) {} };
+            } catch (e) {}
+          };
+        } catch (e) {}
+      }, function () {});
+    }, 5000);
+  }
+  function boot(cfg, html) {
+    var tag = '<script>window.__CMX=' + JSON.stringify(cfg).replace(/</g, '\\u003c') + ';(' + shim.toString() + ')();<\/script>';
+    var h = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, function (m) { return m + tag; }) : tag + html;
+    document.open(); document.write(h); document.close();
+  }
+  function start(api, tok) {
+    kget('ui').then(function (c) {
+      if (c && c.html && c.ver) { boot({ api: api, tok: tok, ver: c.ver, check: true }, c.html); return; }
+      wait('画面を受け取っています（はじめの1回だけ少しかかります）…');
+      rpc(api, { k: tok, op: 'ui', v: '' }).then(function (r) {
+        if (r && r.auth === false) { if (!r.off) ls(KT, null); setup(r.message); return; }
+        if (!r || !r.ok || !r.html) { setup((r && r.message) || '画面を受け取れませんでした。少し待ってから開き直してください'); return; }
+        kset('ui', { ver: r.ver, html: r.html, at: Date.now() }).then(function () { boot({ api: api, tok: tok, ver: r.ver, check: false }, r.html); });
+      }, function (e) { setup('つながりません（' + e.message + '）。電波を確かめて、開き直してください'); });
+    });
+  }
+  window.addEventListener('hashchange', function () { if (/(^|[#&])pair=/.test(location.hash)) location.reload(); });
+  var hp = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+  if (hp.get('pair')) {
+    var p = hp.get('pair'), a = hp.get('api') || '';
+    try { history.replaceState(null, '', location.pathname); } catch (e) {}
+    if (!okApi(a)) { setup('つなぐリンクが正しくありません。ダッシュボードの設定から開き直してください'); return; }
+    wait('この端末をつないでいます…');
+    rpc(a, { op: 'pair', p: p, n: devName() }).then(function (r) {
+      if (!r || !r.ok || !r.token) { setup((r && r.message) || 'つなげませんでした'); return; }
+      ls(KT, r.token); ls(KA, a);
+      kset('ui', null).then(function () { start(a, r.token); });
+    }, function (e) { setup('つなげませんでした（' + e.message + '）'); });
+    return;
+  }
+  var tok = ls(KT), api = ls(KA);
+  if (!tok || !okApi(api)) { setup(''); return; }
+  start(api, tok);
+})();
+</script>
+</body>
+</html>
