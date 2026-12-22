@@ -140,7 +140,12 @@ html,body{margin:0;background:#f4f5f7;color:#16181d;font:16px/1.65 system-ui,-ap
     };
     /* つなぐリンクを、開いているこの画面で開いたとき（ホーム画面のアプリで開いたときなど）は、読み込み直してつなぐ */
     window.addEventListener('hashchange', function () { if (/(^|[#&])pair=/.test(location.hash)) location.reload(); });
-    /* 控えの画面で開いたときは、少しあとで新しい版を確かめる（あれば次に開いたときから新しい版。すぐ使うなら「開き直す」） */
+    /* 控えの画面で開いたときは、すぐ新しい版を確かめる。まだ画面を触る前に届いたら、そのまま新しい版で開き直す
+       （12/22：古い版のまま使い続けて、作業台の字幕の行と動画がずれて見えていた）。触ったあとに届いたときは、知らせだけ（「開き直す」） */
+    var touched = false;
+    ['pointerdown', 'touchstart', 'keydown', 'wheel'].forEach(function (ev) {
+      try { window.addEventListener(ev, function () { touched = true; }, { capture: true, passive: true }); } catch (e) {}
+    });
     if (C.check) setTimeout(function () {
       post({ k: C.tok, op: 'ui', v: C.ver || '' }).then(function (r) {
         if (r && r.auth === false) { lost(r.message); return; }
@@ -151,12 +156,15 @@ html,body{margin:0;background:#f4f5f7;color:#16181d;font:16px/1.65 system-ui,-ap
           q.onsuccess = function () {
             try {
               var t = q.result.transaction('kv', 'readwrite'); t.objectStore('kv').put({ ver: r.ver, html: r.html, at: Date.now() }, 'ui');
-              t.oncomplete = function () { try { if (typeof toastAct === 'function') toastAct('画面の新しい版が届きました', '開き直す', 'location.reload()'); } catch (e) {} };
+              t.oncomplete = function () {
+                if (!touched) { location.reload(); return; }
+                try { if (typeof toastAct === 'function') toastAct('画面の新しい版が届きました', '開き直す', 'location.reload()'); } catch (e) {}
+              };
             } catch (e) {}
           };
         } catch (e) {}
       }, function () {});
-    }, 5000);
+    }, 800);
   }
   function boot(cfg, html) {
     var tag = '<script>window.__CMX=' + JSON.stringify(cfg).replace(/</g, '\\u003c') + ';(' + shim.toString() + ')();<\/script>';
